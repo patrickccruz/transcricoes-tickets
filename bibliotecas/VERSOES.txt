@@ -10,5 +10,10 @@ inter-6.0.1-latin.woff2
   SHA-256: 547e20084dd8c790810ed9d511253308763e1843eaf701fcb2119e6f317074fc
   Licença: SIL OFL 1.1 (LICENCA-inter.txt)
 
+saira-6.0.1-latin-italic.woff2
+  Pacote npm: @fontsource-variable/saira 6.0.1 (files/saira-latin-wght-italic.woff2)
+  SHA-256: bfc4c0b6abde0e0ab987d18b3bc6b9cda714881151244b1bf15dda7a4514575c
+  Licença: SIL OFL 1.1 (LICENCA-saira.txt)
+
 Para atualizar: baixe o pacote com "npm pack nome@versao", copie o arquivo indicado com a versão
-no nome, ajuste a referência no index.html ou no estilo.css e registre aqui a versão e o SHA-256.
+no nome, ajuste a referência no index.html ou no css/portal.css e registre aqui a versão e o SHA-256.
