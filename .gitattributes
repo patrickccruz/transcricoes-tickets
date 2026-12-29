@@ -1,0 +1,2 @@
+# Bibliotecas de terceiros ficam idênticas ao pacote original, para o SHA-256 conferir
+bibliotecas/** -text

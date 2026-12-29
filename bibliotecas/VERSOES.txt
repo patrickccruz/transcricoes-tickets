@@ -1,0 +1,14 @@
+Arquivos de terceiros hospedados junto do portal, sem CDN.
+
+supabase-js-2.110.0.js
+  Pacote npm: @supabase/supabase-js 2.110.0 (dist/umd/supabase.js), a mesma versão usada pelo bot
+  SHA-256: 2db2912f16939a3b21b472980a7ada746b33a6a40708bc555cb0be255c6eb5b1
+  Licença: MIT (LICENCA-supabase-js.txt)
+
+inter-6.0.1-latin.woff2
+  Pacote npm: @fontsource-variable/inter 6.0.1 (files/inter-latin-wght-normal.woff2)
+  SHA-256: 547e20084dd8c790810ed9d511253308763e1843eaf701fcb2119e6f317074fc
+  Licença: SIL OFL 1.1 (LICENCA-inter.txt)
+
+Para atualizar: baixe o pacote com "npm pack nome@versao", copie o arquivo indicado com a versão
+no nome, ajuste a referência no index.html ou no estilo.css e registre aqui a versão e o SHA-256.
