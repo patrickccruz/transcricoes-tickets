@@ -1,14 +1,40 @@
 import { $, CHAVE_SESSAO, SUPABASE_CHAVE, SUPABASE_URL, TEMPO_LIMITE_MS, estado, ticketId } from './base.js';
 import { consumirRetornoDoLogin, haSessaoSalva, mostrarConta, mostrarFalhaDeLogin, mostrarLogin, sair } from './conta.js';
 import { abrirTicket, prepararTicket } from './conversa.js';
+import { abrirAbertos } from './abertos.js';
+import { abrirDesempenho } from './desempenho.js';
 import { abrirLista, prepararLista } from './lista.js';
-import { mostrarAviso, mostrarFalhaDeConexao, telaAtual } from './telas.js';
+import { abrirOficiais } from './oficiais.js';
+import { abrirPainel } from './painel.js';
+import { carregarConta, mostrarBloqueio, secaoLiberada, secaoPedida } from './secoes.js';
+import { mostrarAviso, mostrarCarregando, mostrarFalhaDeConexao, telaAtual } from './telas.js';
 import { prepararVisualizador } from './visualizador.js';
+
+const SECOES = { abertos: abrirAbertos, desempenho: abrirDesempenho, oficiais: abrirOficiais, painel: abrirPainel };
+const naSecao = !ticketId && Object.hasOwn(SECOES, secaoPedida);
+
+async function abrirSecao() {
+    mostrarCarregando('Carregando...');
+    if (!secaoLiberada(secaoPedida)) {
+        mostrarAviso({
+            titulo: 'Esta parte não está liberada', texto: 'Sua conta não tem acesso a esta parte do portal.', erro: true,
+            acoes: [['Ver os tickets', () => window.location.assign('./')], ['Trocar de conta', () => sair()]]
+        });
+        return;
+    }
+    try {
+        await SECOES[secaoPedida]();
+    } catch (erro) {
+        if (erro.codigo === 'sessao') return;
+        console.error('[Portal]', erro);
+        mostrarFalhaDeConexao(abrirSecao);
+    }
+}
 
 /** A tecla / leva à busca, como no campo indica */
 function aoTeclar(evento) {
     if (evento.key !== '/' || evento.ctrlKey || evento.metaKey || evento.altKey) return;
-    if (telaAtual() === 'aviso' || $('visualizador').open || evento.target.matches('input, select, textarea')) return;
+    if (telaAtual() === 'aviso' || telaAtual() === 'secao' || $('visualizador').open || evento.target.matches('input, select, textarea')) return;
     evento.preventDefault();
     $('search-input').focus();
     $('search-input').select();
@@ -29,7 +55,7 @@ async function iniciar() {
     document.addEventListener('keydown', aoTeclar);
     prepararVisualizador();
     if (ticketId) prepararTicket();
-    else prepararLista();
+    else if (!naSecao) prepararLista();
     // O botão Voltar pode reabrir a página como estava, inclusive depois de sair da conta
     window.addEventListener('pageshow', (evento) => {
         if (evento.persisted && (!estado.usuario || !haSessaoSalva())) window.location.reload();
@@ -59,7 +85,11 @@ async function iniciar() {
         else if (sessao && sessao.user.id !== estado.usuario.id) window.location.reload();
     });
 
-    await (ticketId ? abrirTicket() : abrirLista());
+    mostrarCarregando('Carregando...');
+    const conta = await carregarConta();
+    if (!estado.usuario) return;
+    if (conta.bloqueio) mostrarBloqueio(conta.bloqueio);
+    else await (ticketId ? abrirTicket() : naSecao ? abrirSecao() : abrirLista());
 }
 
 iniciar().catch((erro) => {

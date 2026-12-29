@@ -57,7 +57,9 @@
         <header class="topo">
             <a class="letreiro link-lista" href="./" aria-label="UiN, lista de tickets"><img src="imagens/letreiro.webp" width="93" height="36" alt=""></a>
 
-            <div class="busca" role="search">
+            <nav id="secoes" class="secoes" aria-label="Partes do portal"></nav>
+
+            <div class="busca sem-secao" role="search">
                 <div class="busca-campo">
                     <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-busca"/></svg>
                     <input type="search" id="search-input" autocomplete="off" spellcheck="false">
@@ -86,10 +88,15 @@
                     <p id="situacao-lista" role="status"></p>
                 </div>
 
+                <div id="onde-buscar" class="tipos" role="group" aria-label="Onde buscar" hidden>
+                    <button type="button" class="btn" id="btn-nos-tickets" aria-pressed="true">Nos tickets</button>
+                    <button type="button" class="btn" id="btn-nas-conversas" aria-pressed="false">Dentro das conversas</button>
+                </div>
                 <div id="filtro-tipos" class="tipos" role="group" aria-label="Tipo de ticket"></div>
                 <div id="filtros" class="filtros">
                     <label>Período <select id="filtro-periodo"></select></label>
                     <label id="campo-pessoa" hidden>Pessoa <select id="filtro-pessoa"></select></label>
+                    <label id="campo-etiqueta" hidden>Etiqueta <select id="filtro-etiqueta"></select></label>
                     <label>Ordem
                         <select id="filtro-ordem">
                             <option value="">Mais recentes</option>
@@ -115,6 +122,9 @@
                 </div>
             </div>
         </main>
+
+        <!-- Tickets abertos, desempenho, oficiais e painel: cada tela é desenhada pelo módulo dela -->
+        <main class="lista so-secao"><div id="secao" class="lista-miolo"></div></main>
 
         <!-- Conversa de um ticket -->
         <main class="ticket so-ticket">
@@ -152,12 +162,15 @@
                         <button type="button" role="tab" id="aba-detalhes" aria-controls="painel-detalhes" aria-selected="true">Detalhes</button>
                         <button type="button" role="tab" id="aba-pessoas" aria-controls="painel-pessoas" aria-selected="false" tabindex="-1">Pessoas</button>
                         <button type="button" role="tab" id="aba-anexos" aria-controls="painel-anexos" aria-selected="false" tabindex="-1">Anexos</button>
+                        <button type="button" role="tab" id="aba-interno" aria-controls="painel-interno" aria-selected="false" tabindex="-1" hidden>Equipe</button>
                         <button type="button" class="btn-icone so-celular" id="btn-fechar-painel" aria-label="Fechar detalhes"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-fechar"/></svg></button>
                     </div>
 
                     <div id="painel-detalhes" class="aba" role="tabpanel" aria-labelledby="aba-detalhes">
+                        <section id="avaliacao" class="avaliacao" hidden></section>
                         <dl class="ficha">
                             <div><dt>Aberto por</dt><dd><span id="val-author-nome"></span><span class="id"><span id="val-author">---</span></span></dd></div>
+                            <div id="ficha-atendente" hidden><dt>Atendido por</dt><dd id="val-atendente"></dd></div>
                             <div><dt>Encerrado por</dt><dd><span id="val-closer-nome"></span><span class="id"><span id="val-closer">---</span></span></dd></div>
                             <div><dt>Encerrado em</dt><dd id="val-date">---</dd></div>
                             <div><dt>Primeira mensagem</dt><dd id="val-inicio">---</dd></div>
@@ -171,6 +184,7 @@
                         <p class="dica">Escolha uma pessoa para ver só as mensagens dela.</p>
                         <ul class="pessoas" id="member-list"></ul>
                     </div>
+                    <div id="painel-interno" class="aba" role="tabpanel" aria-labelledby="aba-interno" hidden></div>
                     <div id="painel-anexos" class="aba" role="tabpanel" aria-labelledby="aba-anexos" hidden>
                         <p id="sem-anexos" class="dica">Esta conversa não tem imagens nem arquivos.</p>
                         <ul class="galeria" id="galeria"></ul>

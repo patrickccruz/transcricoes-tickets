@@ -10,7 +10,7 @@ export const parametros = new URLSearchParams(window.location.search);
 export const ticketId = (parametros.get('id') || '').trim();
 
 /** `pedido` muda a cada consulta e ao sair da conta: resposta de um pedido antigo é descartada */
-export const estado = { cliente: null, usuario: null, pedido: 0 };
+export const estado = { cliente: null, usuario: null, conta: null, pedido: 0 };
 
 export const meuId = () => estado.usuario?.user_metadata?.provider_id;
 
@@ -91,7 +91,7 @@ export function lerNomeDoCanal(nome) {
 }
 
 /**
- * Nomes de quem abriu e de quem encerrou, por ID do ticket. O banco só responde sobre os tickets
+ * Nomes de quem abriu, atendeu e encerrou, por ID do ticket. O banco só responde sobre os tickets
  * que a conta pode ver. Sem resposta, o portal mostra os IDs.
  */
 export async function buscarNomes(ids) {

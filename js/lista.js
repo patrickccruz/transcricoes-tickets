@@ -1,27 +1,33 @@
 import { $, CHAVE_LISTA, TIPOS, buscarNomes, contar, criar, estado, formatarData, lerNomeDoCanal, meuId, nomeDoMes, parametros } from './base.js';
+import { chamar } from './banco.js';
 import { tratarErroDeConsulta } from './conta.js';
+import { criarTrecho } from './trecho.js';
 import { aoLimpar, mostrarCarregando, telaAtual, trocarTela } from './telas.js';
 
 const TICKETS_POR_PAGINA = 25;
 const MESES_NO_RESUMO = 6;
 const DIA_MS = 24 * 60 * 60 * 1000;
 const PERIODOS = { 7: 'Últimos 7 dias', 30: 'Últimos 30 dias', 90: 'Últimos 90 dias' };
-const FILTROS = ['busca', 'tipo', 'periodo', 'pessoa', 'ordem'];
+const FILTROS = ['busca', 'tipo', 'periodo', 'pessoa', 'etiqueta', 'ordem', 'em'];
+const TRECHOS_POR_PAGINA = 30; // o mesmo limite de portal_buscar no banco
 
 const ler = (nome, formato) => {
     const valor = (parametros.get(nome) || '').trim();
     return formato.test(valor) ? valor : '';
 };
-/** periodo: número de dias ou mês ('2026-07'). pessoa: 'abri', 'fechei' ou o ID de quem encerrou. */
+/** periodo: número de dias ou mês ('2026-07'). pessoa: 'abri', 'fechei' ou o ID de quem encerrou. em: 'conversas' busca nas mensagens. */
 const filtro = {
     busca: ler('busca', /./),
     tipo: Object.hasOwn(TIPOS, ler('tipo', /./)) ? ler('tipo', /./) : '',
     periodo: ler('periodo', /^(7|30|90|\d{4}-(0[1-9]|1[0-2]))$/),
     pessoa: ler('pessoa', /^(abri|fechei|\d{15,21})$/),
+    etiqueta: ler('etiqueta', /^.{2,30}$/),
     ordem: ler('ordem', /^antigos$/),
+    em: ler('em', /^conversas$/),
     pagina: Math.max(1, Number.parseInt(parametros.get('pagina'), 10) || 1)
 };
 let resumo = null;
+let etiquetas = {}; // etiqueta -> IDs dos tickets; só a equipe recebe
 
 /* ---------- Consulta ---------- */
 
@@ -35,7 +41,7 @@ function filtrarPorBusca(consulta, termo) {
 }
 
 function filtrar(consulta) {
-    const { busca, tipo, periodo, pessoa } = filtro;
+    const { busca, tipo, periodo, pessoa, etiqueta } = filtro;
     if (tipo) consulta = consulta.like('channel_name', `%-${TIPOS[tipo].emoji}-%`);
     if (periodo.includes('-')) {
         const [ano, mes] = periodo.split('-').map(Number);
@@ -44,6 +50,7 @@ function filtrar(consulta) {
     } else if (periodo) {
         consulta = consulta.gte('closed_at', new Date(Date.now() - periodo * DIA_MS).toISOString());
     }
+    if (etiqueta) consulta = consulta.in('id', etiquetas[etiqueta] ?? []);
     if (pessoa === 'abri') consulta = consulta.eq('author_id', meuId());
     else if (pessoa) consulta = consulta.eq('closer_id', pessoa === 'fechei' ? meuId() : pessoa);
     return filtrarPorBusca(consulta, busca);
@@ -55,10 +62,16 @@ export async function abrirLista() {
     campo.placeholder = 'Buscar por número, nome ou ID';
     campo.setAttribute('aria-label', 'Buscar tickets por número, nome no canal ou ID do Discord');
     mostrarCarregando('Carregando os tickets...');
+    // As etiquetas dizem quais tickets entram no filtro, então vêm antes da lista
+    if (estado.conta?.equipe) etiquetas = await chamar('portal_etiquetas').catch(() => ({}));
+    if (!estado.usuario) return;
     await Promise.all([carregarLista(), carregarResumo()]);
 }
 
+const nasConversas = () => filtro.em === 'conversas' && filtro.busca.length >= 2;
+
 async function carregarLista() {
+    if (nasConversas()) return carregarTrechos();
     const pedido = ++estado.pedido;
     $('lista-tickets').setAttribute('aria-busy', 'true');
 
@@ -91,10 +104,13 @@ async function carregarLista() {
     $('lista-tickets').removeAttribute('aria-busy');
 
     const total = count ?? data.length;
-    const paginas = Math.max(1, Math.ceil(total / TICKETS_POR_PAGINA));
-    $('lista-tickets').replaceChildren(...criarMeses(data, nomes));
-    $('situacao-lista').textContent = total > 0 ? contar(total, 'ticket', 'tickets') : textoSemTickets();
-    $('paginacao').hidden = paginas === 1;
+    mostrarPagina(criarMeses(data, nomes), Math.ceil(total / TICKETS_POR_PAGINA), total > 0 ? contar(total, 'ticket', 'tickets') : textoSemTickets());
+}
+
+function mostrarPagina(conteudo, paginas, situacao) {
+    $('lista-tickets').replaceChildren(...conteudo);
+    $('situacao-lista').textContent = situacao;
+    $('paginacao').hidden = paginas <= 1;
     $('pagina-atual').textContent = `Página ${filtro.pagina} de ${paginas}`;
     $('btn-anterior').disabled = filtro.pagina <= 1;
     $('btn-proxima').disabled = filtro.pagina >= paginas;
@@ -103,7 +119,40 @@ async function carregarLista() {
     trocarTela('lista');
 }
 
-const haFiltro = () => FILTROS.some((nome) => nome !== 'ordem' && filtro[nome]);
+/** Mensagens com o texto procurado, em todas as conversas que a conta pode ver */
+async function carregarTrechos() {
+    const pedido = ++estado.pedido;
+    const { busca } = filtro;
+    $('lista-tickets').setAttribute('aria-busy', 'true');
+    let achados;
+    try {
+        achados = await chamar('portal_buscar', { termo: busca, pular: (filtro.pagina - 1) * TRECHOS_POR_PAGINA });
+    } catch (erro) {
+        if (pedido !== estado.pedido) return;
+        $('lista-tickets').removeAttribute('aria-busy');
+        mostrarPagina([], 0, erro.message);
+        return;
+    }
+    if (pedido !== estado.pedido) return;
+    $('lista-tickets').removeAttribute('aria-busy');
+    if (achados.length === 0 && filtro.pagina > 1) {
+        filtro.pagina = 1;
+        await carregarTrechos();
+        return;
+    }
+    const total = achados[0]?.total ?? 0;
+    const itens = achados.map((achado) => {
+        const { emoji, titulo } = lerNomeDoCanal(achado.channel_name);
+        return criar('li', {}, criar('a', { class: 'trecho', href: `?id=${encodeURIComponent(achado.channel_id)}&msg=${encodeURIComponent(achado.mensagem_id)}` },
+            criar('span', { class: 'ticket-nome' }, ...(emoji ? [criar('span', { class: 'emoji', 'aria-hidden': 'true' }, emoji)] : []), titulo),
+            criar('span', { class: 'ticket-data' }, formatarData(achado.criado_em)),
+            criar('p', {}, criar('b', {}, `${achado.autor_nome}: `), ...criarTrecho(achado.trecho, busca))));
+    });
+    mostrarPagina(itens.length > 0 ? [criar('ul', {}, ...itens)] : [], Math.ceil(total / TRECHOS_POR_PAGINA),
+        total > 0 ? contar(total, 'mensagem', 'mensagens') : 'Nenhuma mensagem com este texto.');
+}
+
+const haFiltro = () => FILTROS.some((nome) => nome !== 'ordem' && nome !== 'em' && filtro[nome]);
 
 function textoSemTickets() {
     return haFiltro()
@@ -172,6 +221,11 @@ function mudarFiltro(mudanca) {
 }
 
 function desenharFiltros() {
+    // A busca nas mensagens não usa os outros filtros
+    const conversas = nasConversas();
+    $('onde-buscar').hidden = filtro.busca.length < 2;
+    $('btn-nos-tickets').setAttribute('aria-pressed', String(!conversas));
+    $('btn-nas-conversas').setAttribute('aria-pressed', String(conversas));
     // Os totais são da conta inteira: com outro filtro ligado, não bateriam com a lista
     const comTotais = resumo && !filtro.busca && !filtro.periodo && !filtro.pessoa;
     const tipos = Object.entries(TIPOS).filter(([chave, { emoji }]) => !resumo || resumo.tipos[emoji] || chave === filtro.tipo);
@@ -192,10 +246,13 @@ function desenharFiltros() {
         'Encerrados por', (resumo?.pessoas ?? []).map(({ id, nome }) => [id, nome || id]), (id) => id);
     $('filtro-ordem').value = filtro.ordem;
     $('campo-pessoa').hidden = !resumo?.equipe && !filtro.pessoa;
+    const nomesDeEtiquetas = Object.keys(etiquetas).sort((a, b) => a.localeCompare(b));
+    preencherSelecao($('filtro-etiqueta'), filtro.etiqueta, [['', 'Todas'], ...nomesDeEtiquetas.map((nome) => [nome, `${nome} (${etiquetas[nome].length})`])], 'Do link', [], (nome) => nome);
+    $('campo-etiqueta').hidden = nomesDeEtiquetas.length === 0 && !filtro.etiqueta;
     $('btn-limpar').hidden = !haFiltro();
-    $('filtro-tipos').hidden = $('filtros').hidden = resumo?.total === 0;
+    $('filtro-tipos').hidden = $('filtros').hidden = conversas || resumo?.total === 0;
 
-    $('resumo').hidden = !resumo?.equipe || resumo.total === 0;
+    $('resumo').hidden = conversas || !resumo?.equipe || resumo.total === 0;
     desenharBarras($('resumo-meses'), meses.slice(0, MESES_NO_RESUMO).map(({ mes, total }) => [mes, nomeDoMes(mes), total]), 'periodo');
     desenharBarras($('resumo-pessoas'), (resumo?.pessoas ?? []).map(({ id, nome, total }) => [id, nome || id, total]), 'pessoa');
 }
@@ -248,10 +305,13 @@ export function prepararLista() {
     $('search-input').addEventListener('input', aoBuscar);
     $('filtro-periodo').addEventListener('change', (evento) => mudarFiltro({ periodo: evento.target.value }));
     $('filtro-pessoa').addEventListener('change', (evento) => mudarFiltro({ pessoa: evento.target.value }));
+    $('filtro-etiqueta').addEventListener('change', (evento) => mudarFiltro({ etiqueta: evento.target.value }));
+    $('btn-nos-tickets').addEventListener('click', () => mudarFiltro({ em: '' }));
+    $('btn-nas-conversas').addEventListener('click', () => mudarFiltro({ em: 'conversas' }));
     $('filtro-ordem').addEventListener('change', (evento) => mudarFiltro({ ordem: evento.target.value }));
     $('btn-limpar').addEventListener('click', () => {
         $('search-input').value = '';
-        mudarFiltro({ busca: '', tipo: '', periodo: '', pessoa: '' });
+        mudarFiltro({ busca: '', tipo: '', periodo: '', pessoa: '', etiqueta: '', em: '' });
     });
     $('btn-anterior').addEventListener('click', () => mudarPagina(-1));
     $('btn-proxima').addEventListener('click', () => mudarPagina(1));
@@ -259,8 +319,9 @@ export function prepararLista() {
 
 aoLimpar(() => {
     resumo = null;
+    etiquetas = {};
     sessionStorage.removeItem(CHAVE_LISTA);
-    for (const id of ['lista-tickets', 'filtro-tipos', 'filtro-pessoa', 'resumo-meses', 'resumo-pessoas']) $(id).replaceChildren();
+    for (const id of ['lista-tickets', 'filtro-tipos', 'filtro-pessoa', 'filtro-etiqueta', 'resumo-meses', 'resumo-pessoas']) $(id).replaceChildren();
     $('situacao-lista').textContent = '';
     $('search-input').value = '';
 });

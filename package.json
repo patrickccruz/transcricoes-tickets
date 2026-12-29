@@ -1,0 +1,17 @@
+{
+  "name": "uni-portal",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Portal do UNI-Bot: transcrições de tickets com login pelo Discord. Site estático, sem dependências nem build",
+  "author": "Patrick da Costa Cruz",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/patrickccruz/transcricoes-tickets.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"testes/*.test.js\""
+  }
+}

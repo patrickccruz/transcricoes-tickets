@@ -1,6 +1,7 @@
 'use strict';
 /** Supabase de mentira: login PKCE, tickets com a regra "autor vê os seus, equipe vê todos" e anexos assinados. */
 const crypto = require('node:crypto');
+const { Recusa, criarFuncoes } = require('./funcoes-simuladas');
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const CORS = {
@@ -40,8 +41,9 @@ function contarPor(linhas, chaveDe) {
     return [...totais];
 }
 
-function criarSupabase({ tickets = [], equipe = [], anexos = [], pessoas = {}, funcoes = true, discordHabilitado = true, conta = { id: '100000000000000001', nome: 'autor.teste' } } = {}) {
-    const estado = { tickets, conta, discordHabilitado, retornoDoLogin: null, falhaTickets: null, pedidos: [], desafio: null };
+function criarSupabase({ tickets = [], equipe = [], anexos = [], pessoas = {}, dados = {}, funcoes = true, discordHabilitado = true, conta = { id: '100000000000000001', nome: 'autor.teste' } } = {}) {
+    dados = { ...dados }; // cada página tem o seu estado: o objeto do teste não pode ser alterado
+    const estado = { tickets, conta, discordHabilitado, retornoDoLogin: null, falhaTickets: null, pedidos: [], desafio: null, dados };
 
     function lerConta(headers) {
         const token = (headers.Authorization || headers.authorization || '').replace('Bearer ', '');
@@ -49,24 +51,36 @@ function criarSupabase({ tickets = [], equipe = [], anexos = [], pessoas = {}, f
         return papel.role === 'authenticated' ? papel.sub.replace('usuario-', '') : null;
     }
 
-    const visiveis = (discordId) => estado.tickets.filter((ticket) => !ticket.excluido_em && (equipe.includes(discordId) || ticket.author_id === discordId));
+    const { FUNCOES, daEquipe, estaBloqueado } = criarFuncoes({ visiveis: (id) => visiveis(id), equipe, pessoas, dados });
+    const visiveis = (discordId) => (estaBloqueado(discordId) ? []
+        : estado.tickets.filter((ticket) => !ticket.excluido_em && (daEquipe(discordId) || ticket.author_id === discordId)));
 
     function chamarFuncao(nome, corpo, headers) {
         const discordId = lerConta(headers);
         if (!funcoes) return json(404, { code: 'PGRST202', message: `Could not find the function public.${nome}` });
         if (!discordId) return json(401, { code: '42501', message: `permission denied for function ${nome}` });
+        if (Object.hasOwn(FUNCOES, nome)) {
+            try {
+                return json(200, FUNCOES[nome](discordId, corpo) ?? null);
+            } catch (erro) {
+                if (!(erro instanceof Recusa)) throw erro;
+                // PTxxx é o jeito do PostgREST de escolher o status HTTP
+                const status = erro.codigo.startsWith('PT') ? Number(erro.codigo.slice(2)) : erro.codigo === '42501' ? 403 : 400;
+                return json(status, { code: erro.codigo, message: erro.message });
+            }
+        }
         const linhas = visiveis(discordId);
         if (nome === 'portal_nomes') {
             return json(200, linhas.filter(({ id }) => corpo.ids.includes(id))
-                .map(({ id, author_id: autor, closer_id: fechou }) => ({ id, autor: pessoas[autor] ?? null, fechado_por: pessoas[fechou] ?? null })));
+                .map(({ id, author_id: autor, closer_id: fechou, atendente_id: atendente }) => ({ id, autor: pessoas[autor] ?? null, fechado_por: pessoas[fechou] ?? null, atendente: pessoas[atendente] ?? null })));
         }
-        const daEquipe = equipe.includes(discordId);
+        const comResumo = daEquipe(discordId);
         return json(200, {
-            equipe: daEquipe,
+            equipe: comResumo,
             total: linhas.length,
             tipos: Object.fromEntries(contarPor(linhas, (ticket) => ticket.channel_name.match(/-([^-a-z0-9]+)-/)?.[1])),
-            meses: daEquipe ? contarPor(linhas, (ticket) => mesDe(ticket.closed_at)).sort().reverse().map(([mes, total]) => ({ mes, total })) : [],
-            pessoas: daEquipe ? contarPor(linhas, (ticket) => ticket.closer_id).sort((a, b) => b[1] - a[1]).map(([id, total]) => ({ id, nome: pessoas[id] ?? null, total })) : []
+            meses: comResumo ? contarPor(linhas, (ticket) => mesDe(ticket.closed_at)).sort().reverse().map(([mes, total]) => ({ mes, total })) : [],
+            pessoas: comResumo ? contarPor(linhas, (ticket) => ticket.closer_id).sort((a, b) => b[1] - a[1]).map(([id, total]) => ({ id, nome: pessoas[id] ?? null, total })) : []
         });
     }
 
@@ -76,12 +90,16 @@ function criarSupabase({ tickets = [], equipe = [], anexos = [], pessoas = {}, f
 
         const busca = url.searchParams;
         const colunas = busca.get('select').split(',');
-        const permitidas = ['id', 'channel_id', 'channel_name', 'author_id', 'closer_id', 'closed_at', 'transcript_html', 'excluido_em'];
+        const permitidas = ['id', 'channel_id', 'channel_name', 'author_id', 'closer_id', 'closed_at', 'transcript_html', 'excluido_em', 'categoria', 'aberto_em', 'atendente_id'];
         if (colunas.some((coluna) => !permitidas.includes(coluna))) return json(403, { code: '42501', message: 'permission denied for table tickets' });
 
         let linhas = visiveis(discordId);
         for (const coluna of ['channel_id', 'author_id', 'closer_id']) {
             if (busca.has(coluna)) linhas = linhas.filter((ticket) => `eq.${ticket[coluna]}` === busca.get(coluna));
+        }
+        for (const condicao of busca.getAll('id')) {
+            const [, operador, valor] = condicao.match(/^(in|neq)\.\(?([^)]*)\)?$/);
+            linhas = linhas.filter((ticket) => valor.split(',').includes(String(ticket.id)) === (operador === 'in'));
         }
         for (const condicao of busca.getAll('channel_name')) {
             const [, operador, padrao] = condicao.match(/^(i?like)\.(.*)$/s);

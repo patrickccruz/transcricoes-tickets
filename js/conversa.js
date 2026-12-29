@@ -1,6 +1,8 @@
 import { $, CHAVE_LISTA, DATA_COMPLETA, avisar, baixarArquivo, buscarNomes, contar, copiar, criar, criarIcone, estado, formatarData, formatarDuracao, lerNomeDoCanal, meuId, parametros, pintarAvatar, ticketId } from './base.js';
 import { mostrarSemAcesso, tratarErroDeConsulta } from './conta.js';
+import { limparAtendimento, mostrarAtendimento } from './atendimento.js';
 import { aoLimpar, mostrarCarregando, telaAtual, trocarTela } from './telas.js';
+import { simplificar } from './trecho.js';
 import { abrirVisualizador, fecharVisualizador } from './visualizador.js';
 
 const BUCKET_ANEXOS = 'transcricoes-anexos';
@@ -89,7 +91,7 @@ export async function abrirTicket() {
     const pedido = ++estado.pedido;
     const { data, error, status } = await estado.cliente
         .from('tickets')
-        .select('id, channel_id, channel_name, author_id, closer_id, closed_at, transcript_html')
+        .select('id, channel_id, channel_name, author_id, closer_id, closed_at, aberto_em, atendente_id, transcript_html')
         .eq('channel_id', ticketId)
         .is('excluido_em', null)
         .maybeSingle();
@@ -112,6 +114,7 @@ export async function abrirTicket() {
         nomes = resposta.get(ticket.id);
         mostrarFicha();
     });
+    mostrarAtendimento(ticket, () => pedido === estado.pedido);
 
     $('sem-conteudo').hidden = Boolean(html);
     if (html) {
@@ -141,6 +144,8 @@ function mostrarFicha() {
     $('val-author-nome').textContent = abriu;
     $('val-closer').textContent = ticket.closer_id || 'Sistema';
     $('val-closer-nome').textContent = nomeDe(ticket.closer_id, nomes?.fechado_por);
+    $('val-atendente').textContent = nomeDe(ticket.atendente_id, nomes?.atendente || ticket.atendente_id);
+    $('ficha-atendente').hidden = !ticket.atendente_id;
     $('val-date').textContent = formatarData(ticket.closed_at, DATA_COMPLETA);
     $('val-inicio').textContent = datas.length > 0 ? formatarData(Math.min(...datas), DATA_COMPLETA) : '---';
     $('val-duracao').textContent = duracao || '---';
@@ -171,9 +176,6 @@ function prepararConversa(doc) {
     $('btn-imprimir').disabled = false;
     $('btn-baixar').disabled = false;
 }
-
-/** Ignora maiúsculas e acentos sem mudar o tamanho do texto, para as posições valerem no original */
-const simplificar = (texto) => texto.replace(/[\u00c0-\u017f]/g, (letra) => letra.normalize('NFD')[0]).toLowerCase();
 
 function lerMensagens(doc) {
     const porChave = new Map();
@@ -548,7 +550,7 @@ function escolherAba(aba) {
 function aoTeclarNasAbas(evento) {
     const passo = { ArrowRight: 1, ArrowLeft: -1 }[evento.key];
     if (!passo) return;
-    const abas = [...document.querySelectorAll('.abas [role="tab"]')];
+    const abas = [...document.querySelectorAll('.abas [role="tab"]:not([hidden])')];
     const proxima = abas[(abas.indexOf(evento.target) + passo + abas.length) % abas.length];
     if (!proxima) return;
     escolherAba(proxima);
@@ -619,6 +621,7 @@ export function prepararTicket() {
 aoLimpar(() => {
     clearInterval(renovacaoAnexos);
     fecharVisualizador();
+    limparAtendimento();
     alternarPainel(false);
     quadro.onload = null;
     quadro.removeAttribute('srcdoc');
@@ -629,7 +632,7 @@ aoLimpar(() => {
     achadas = [];
     campoBusca.value = '';
     for (const id of ['val-name', 'val-id', 'val-author', 'val-closer', 'val-date', 'val-inicio', 'val-duracao', 'val-mensagens']) $(id).textContent = '---';
-    for (const id of ['val-titulo', 'val-resumo', 'val-author-nome', 'val-closer-nome', 'situacao-busca', 'texto-pessoa']) $(id).textContent = '';
+    for (const id of ['val-titulo', 'val-resumo', 'val-author-nome', 'val-closer-nome', 'val-atendente', 'situacao-busca', 'texto-pessoa']) $(id).textContent = '';
     for (const id of ['member-list', 'galeria', 'arquivos']) $(id).replaceChildren();
     document.title = 'Tickets | UiN';
 });

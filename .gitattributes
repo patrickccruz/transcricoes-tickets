@@ -1,2 +1,11 @@
+# O repositório guarda os textos em LF. No disco, cada sistema usa o final de linha dele
+* text=auto
+
+# Imagens e fontes
+*.png binary
+*.jpg binary
+*.webp binary
+*.woff2 binary
+
 # Bibliotecas de terceiros ficam idênticas ao pacote original, para o SHA-256 conferir
 bibliotecas/** -text

@@ -1,0 +1,16 @@
+# Este repositório é público e tudo que entra nele vai para o ar. O site não gera arquivos nem usa segredos;
+# a lista só evita envio por engano
+
+# Transcrições de tickets (ficam no banco, nunca aqui)
+ticket-*.html
+
+# Segredos
+.env*
+
+# Ferramentas, editores e sistema operacional
+node_modules/
+*.log
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
