@@ -2,7 +2,7 @@
 
 Site onde cada pessoa revê os atendimentos que teve por ticket nos servidores UiN. A entrada é com a conta do Discord.
 
-**Endereço:** <https://patrickccruz.github.io/transcricoes-tickets/> · **Versão:** 2.0.0 · [Histórico de versões](CHANGELOG.md)
+**Endereço:** <https://patrickccruz.github.io/transcricoes-tickets/> · **Versão:** 2.1.0 · [Histórico de versões](CHANGELOG.md)
 
 ## O que dá para fazer
 
@@ -10,14 +10,14 @@ Site onde cada pessoa revê os atendimentos que teve por ticket nos servidores U
   avalia o atendimento.
 - **A equipe** vê todos os tickets, usa etiquetas e anotações internas e acompanha os números do atendimento.
 - **Oficiais** consultam a própria ficha.
-- **A administração** cuida do bot pelo painel.
+- **A administração** acompanha e comanda os três bots (UNI-Bot, Cidade e Polícia) pelo painel.
 
 Cada conta só recebe do servidor o que pode ver.
 
 ## Como funciona
 
 É um site estático, em HTML, CSS e JavaScript puros, sem etapa de montagem. O login e os dados vêm do Supabase, e quem os grava é o
-bot. As regras de acesso ficam no banco, não na página: a chave que aparece em `js/base.js` é pública por natureza e, sozinha, não
+UNI-Bot, que também repassa os comandos aos outros dois. As regras de acesso ficam no banco, não na página: a chave que aparece em `js/base.js` é pública por natureza e, sozinha, não
 abre nada.
 
 ```

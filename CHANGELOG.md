@@ -4,6 +4,25 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 [Versionamento Semântico](https://semver.org/lang/pt-BR/). As versões até a 1.1.0 foram organizadas depois, a partir do
 histórico de alterações.
 
+## [2.1.0] - 2026-12-30
+
+### Adicionado
+- **Saúde dos três bots:** situação, resposta do Discord, memória, versão e integridade de cada um, com botão para reiniciar.
+- **Comandos da Cidade e da Polícia:** oficiais, anúncios, mensagens como o bot, limpeza de canal e acesso a canais.
+- Escolha do canal em uma lista, só com os que a pessoa vê no Discord.
+- Busca nos comandos e no histórico.
+- Explicação de cada comando e do que cada parte do painel libera.
+- Contagem de caracteres nos textos longos.
+
+### Alterado
+- Os comandos ficam separados por bot. As partes **Moderação** e **Oficiais** do painel passam a se chamar **Cidade** e **Polícia**.
+- Trocar de comando e voltar não apaga o que foi digitado.
+- O painel avisa antes do envio quando o bot daquele comando está parado.
+- A tela de saúde não fecha mais o que estava aberto ao se atualizar.
+
+### Corrigido
+- Depois de um envio, a pessoa escolhida em um campo opcional podia ir junto no comando seguinte sem aparecer na tela.
+
 ## [2.0.0] - 2026-12-29
 
 ### Adicionado

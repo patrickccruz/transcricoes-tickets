@@ -1,17 +1,20 @@
-import { $, avisar, contar, copiar, criar, estado, formatarData, formatarDuracao, parametros } from './base.js';
+import { $, avisar, copiar, criar, estado, formatarData, parametros } from './base.js';
 import { chamar, comBotao } from './banco.js';
-import { criarEscolhaDePessoa, criarFormulario, enviarComando, mostrarResultado, rotuloDoCampo, situacaoDoComando } from './comandos.js';
-import { criarGrafico } from './grafico.js';
-import { botao, confirmar, mostrarSecao, numero, podeUsar, repetir, vazio } from './secoes.js';
+import { criarEscolhaDePessoa, criarFormulario, enviarComando, mostrarResultado, nomeDoCanal, rotuloDoCampo, situacaoDoComando } from './comandos.js';
+import { NOMES_SINAL, descreverSinal, desenharSaude, lerBots, resumirBots } from './saude.js';
+import { botao, confirmar, marca, mostrarSecao, podeUsar, repetir, vazio } from './secoes.js';
 import { aoLimpar } from './telas.js';
+import { simplificar } from './trecho.js';
 
 const ATUALIZACAO_MS = 15 * 1000;
-const SINAL_VALIDO_MS = 2 * 60 * 1000; // o mesmo limite de painel_enviar no banco
 const POR_PAGINA = 50;
-const AREAS = { tickets: 'Tickets', moderacao: 'Moderação', oficiais: 'Oficiais', manutencao: 'Manutenção', acessos: 'Acessos' };
+// As chaves são as do banco. Cada bot tem uma área, e a manutenção vale para todos
+const AREAS = { tickets: 'Tickets', moderacao: 'Cidade', oficiais: 'Polícia', manutencao: 'Manutenção', acessos: 'Acessos' };
+const O_QUE_LIBERA = {
+    tickets: 'Assumir, responder, transferir e fechar', moderacao: 'Moderação, anúncios e canais do servidor principal', oficiais: 'Oficiais, anúncios e canais do servidor da polícia',
+    manutencao: 'Verificação, backup, status e reinício dos bots', acessos: 'Bloquear e desbloquear pessoas'
+};
 const COM_FORMULARIO = ['moderacao', 'oficiais', 'manutencao']; // os tickets são comandados na tela Abertos
-const ICONES = { ok: '✓', aviso: '!', erro: '✕', neutro: '–' };
-const NOMES_SITUACAO = { ok: 'Certo', aviso: 'Atenção', erro: 'Com problema' };
 
 const ABAS = [
     { nome: 'saude', titulo: 'Saúde', abrir: abrirSaude, liberada: () => true },
@@ -24,8 +27,8 @@ const ABAS = [
 let aba = null;
 let inicio = null;
 let versaoDaTela = 0; // muda ao trocar de aba: resposta atrasada da aba anterior é descartada
-
-const marca = (situacao, texto) => criar('span', { class: 'situacao', 'data-situacao': situacao }, criar('i', { 'aria-hidden': 'true' }, ICONES[situacao]), texto);
+let areaEscolhida = null; // de que bot são os comandos na tela
+let aoAtualizar = null; // o que a aba aberta refaz quando a situação dos bots chega
 
 /* ---------- Moldura ---------- */
 
@@ -38,11 +41,13 @@ export async function abrirPainel() {
             ...liberadas.map((item) => botao(item.titulo, () => trocarAba(item), { classe: 'btn', 'data-aba': item.nome }))),
         criar('div', { id: 'painel-corpo' }));
     await trocarAba(aba);
-    repetir(async () => {
-        inicio = await chamar('painel_inicio');
-        mostrarSinal();
-        if (aba.nome === 'saude') abrirSaude($('painel-corpo'));
-    }, ATUALIZACAO_MS);
+    repetir(atualizar, ATUALIZACAO_MS);
+}
+
+async function atualizar() {
+    inicio = await chamar('painel_inicio');
+    mostrarSinal();
+    aoAtualizar?.();
 }
 
 async function trocarAba(nova) {
@@ -54,6 +59,7 @@ async function trocarAba(nova) {
     for (const item of document.querySelectorAll('[data-aba]')) item.setAttribute('aria-pressed', String(item.dataset.aba === aba.nome));
     document.querySelector('[data-aba][aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // no celular a fila de abas rola
     mostrarSinal();
+    aoAtualizar = null;
     const corpo = criar('div', { id: 'painel-corpo' });
     try {
         await aba.abrir(corpo);
@@ -63,59 +69,14 @@ async function trocarAba(nova) {
     if (minha === versaoDaTela) $('painel-corpo')?.replaceWith(corpo);
 }
 
-/** O relógio do banco vale para a comparação: o do computador da pessoa pode estar errado */
-function lerSinal() {
-    const { estado: bot, agora } = inicio;
-    if (!bot) return { situacao: 'neutro', texto: 'O bot ainda não enviou nenhum sinal' };
-    const parado = new Date(agora) - new Date(bot.visto_em);
-    if (bot.encerramento) return { situacao: 'aviso', texto: `Desligado há ${formatarDuracao(parado)}: ${bot.encerramento}` };
-    if (parado > SINAL_VALIDO_MS) return { situacao: 'erro', texto: `Fora do ar há ${formatarDuracao(parado)}` };
-    return { situacao: 'ok', texto: `No ar há ${formatarDuracao(new Date(agora) - new Date(bot.iniciado_em))}` };
-}
-
 function mostrarSinal() {
-    const { situacao, texto } = lerSinal();
+    const { situacao, texto } = resumirBots(lerBots(inicio));
     $('secao-resumo')?.replaceChildren(marca(situacao, texto));
 }
 
-/* ---------- Saúde ---------- */
-
 async function abrirSaude(corpo) {
-    const { estado: bot, medicoes, erros, avisos, abertos, esperando, bloqueios } = inicio;
-    const dados = bot?.dados ?? {};
-    const itens = [...bot?.verificacoes?.itens ?? []].sort((a, b) => 'erro aviso ok'.indexOf(a.situacao) - 'erro aviso ok'.indexOf(b.situacao));
-    const comProblema = itens.filter(({ situacao }) => situacao !== 'ok').length;
-
-    corpo.replaceChildren(
-        criar('ul', { class: 'numeros' },
-            numero(String(erros), erros === 1 ? 'erro em aberto' : 'erros em aberto', { situacao: erros ? 'erro' : 'ok', detalhe: avisos ? `e ${contar(avisos, 'aviso', 'avisos')}` : 'nenhum aviso' }),
-            numero(String(abertos), abertos === 1 ? 'ticket aberto' : 'tickets abertos', { situacao: esperando ? 'aviso' : undefined, detalhe: esperando ? `${esperando} sem atendente` : 'todos com atendente' }),
-            numero(dados.ping ? `${dados.ping} ms` : '—', 'resposta do Discord'),
-            numero(dados.memoria ? `${dados.memoria} MB` : '—', 'memória em uso'),
-            numero(String(bloqueios), bloqueios === 1 ? 'pessoa bloqueada' : 'pessoas bloqueadas')),
-        criar('section', {},
-            criar('div', { class: 'secao-titulo' },
-                criar('h2', {}, 'Integridade'),
-                criar('small', {}, itens.length === 0 ? 'ainda não verificada'
-                    : `${comProblema ? `${comProblema} de ${itens.length} pedem atenção` : 'tudo certo'} · conferido em ${formatarData(bot.verificacoes.feita_em)}`),
-                ...(podeUsar('manutencao') ? [botao('Verificar agora', ({ currentTarget }) => comBotao(currentTarget, async () => {
-                    const resposta = await enviarComando('manutencao', 'verificar', {});
-                    avisar(resposta.texto || resposta.titulo);
-                    inicio = await chamar('painel_inicio');
-                    if (aba.nome === 'saude') abrirSaude($('painel-corpo'));
-                }))] : [])),
-            criar('ul', { class: 'verificacoes' }, ...itens.map(({ nome, situacao, detalhe }) =>
-                criar('li', {}, marca(situacao, NOMES_SITUACAO[situacao]), criar('b', {}, nome), criar('span', {}, detalhe))))),
-        criar('div', { class: 'duas-colunas' },
-            criarGrafico({ titulo: 'Resposta do Discord nas últimas 24 horas', unidade: 'ms', pontos: medicoes.map(([em, ping]) => [em, ping]) }),
-            criarGrafico({ titulo: 'Memória nas últimas 24 horas', unidade: 'MB', pontos: medicoes.map(([em, , memoria]) => [em, memoria]) })),
-        criar('section', {}, criar('h2', {}, 'Sobre o bot'),
-            criar('dl', { class: 'dados' }, ...[
-                ['Versão', [dados.versao, dados.commit && `(${dados.commit})`].filter(Boolean).join(' ')], ['Node.js', dados.node], ['discord.js', dados.discordjs],
-                ['Comandos carregados', dados.comandos], ['Ligado em', bot && formatarData(bot.iniciado_em)],
-                ...(dados.servidores ?? []).map(({ nome, membros }) => [nome, contar(membros, 'membro', 'membros')])
-            ].filter(([, valor]) => valor).map(([nome, valor]) => criar('div', {}, criar('dt', {}, nome), criar('dd', {}, String(valor))))))
-    );
+    aoAtualizar = () => desenharSaude(corpo, { inicio, recarregar: atualizar });
+    aoAtualizar();
 }
 
 /* ---------- Erros ---------- */
@@ -125,7 +86,7 @@ let verResolvidos = false;
 async function abrirErros(corpo) {
     const erros = await chamar('painel_erros', { resolvidos: verResolvidos, pular: 0 });
     const lista = criar('ul', { class: 'erros' });
-    const busca = criar('input', { type: 'search', class: 'campo', placeholder: 'Código (E-...) ou texto do erro', 'aria-label': 'Buscar erro por código ou texto' });
+    const busca = criar('input', { type: 'search', class: 'campo', placeholder: 'Código (E-...), bot ou texto do erro', 'aria-label': 'Buscar erro por código ou texto' });
     const mais = botao('Carregar mais', ({ currentTarget }) => comBotao(currentTarget, async () => {
         const novos = await chamar('painel_erros', { resolvidos: verResolvidos, pular: erros.length });
         erros.push(...novos);
@@ -179,17 +140,32 @@ function criarErro(erro, recarregar) {
 
 /* ---------- Comandos ---------- */
 
+const BOT_DA_AREA = { moderacao: 'cidade', oficiais: 'policia' };
+
+/** O bot que executa a ação, quando se sabe que ele não está no ar */
+const botParado = (area, acao) => lerBots(inicio).find(({ bot, sinal }) => bot === (acao?.bot ?? BOT_DA_AREA[area] ?? 'uni-bot') && sinal.situacao !== 'ok');
+
 async function abrirComandos(corpo) {
     const catalogo = inicio.estado?.catalogo ?? {};
     const areas = COM_FORMULARIO.filter((area) => podeUsar(area) && catalogo[area]?.length);
-    if (areas.length === 0) return corpo.replaceChildren(vazio('O bot ainda não enviou a lista de comandos. Ela aparece quando ele estiver no ar.'));
+    if (areas.length === 0) return corpo.replaceChildren(vazio('Os bots ainda não enviaram a lista de comandos. Ela aparece quando eles estiverem no ar.'));
 
+    if (!areas.includes(areaEscolhida)) areaEscolhida = areas[0];
+    let aberta = null;
+    const montados = new Map(); // trocar de comando e voltar não perde o que foi digitado
+    const aviso = criar('p', { class: 'dica', role: 'status' });
     const destino = criar('section', { class: 'comando', 'aria-live': 'polite' }, vazio('Escolha um comando.'));
-    const abrir = (area, acao, origem) => {
-        for (const item of corpo.querySelectorAll('.pessoa')) item.setAttribute('aria-pressed', String(item === origem));
+    const lista = criar('div');
+    const busca = criar('input', { type: 'search', class: 'campo', placeholder: 'Buscar comando', 'aria-label': 'Buscar comando' });
+
+    const avisarParado = () => {
+        const parado = aberta && botParado(aberta.area, aberta.acao);
+        aviso.replaceChildren(...(parado ? [marca(parado.sinal.situacao, `${descreverSinal(parado)}. O comando só funciona quando o bot voltar.`)] : []));
+    };
+    const montar = (area, acao) => {
         const resultado = criar('div');
         const formulario = criarFormulario({
-            campos: acao.campos, rotulo: acao.titulo, grave: acao.grave,
+            area, campos: acao.campos, rotulo: acao.titulo, grave: acao.grave,
             aoEnviar: async (dados) => {
                 resultado.replaceChildren(criar('p', { class: 'dica', role: 'status' }, 'Enviado. Esperando o bot...'));
                 try {
@@ -202,14 +178,53 @@ async function abrirComandos(corpo) {
                 }
             }
         });
-        destino.replaceChildren(criar('h2', { class: 'ficha-nome' }, acao.titulo), criar('p', { class: 'dica' }, AREAS[area]), formulario, resultado);
+        return [formulario, resultado];
+    };
+    const abrir = (area, acao) => {
+        aberta = { area, acao };
+        areaEscolhida = area;
+        desenhar();
+        avisarParado();
+        const chave = `${area}/${acao.nome}`;
+        if (!montados.has(chave)) montados.set(chave, montar(area, acao));
+        destino.replaceChildren(criar('h2', { class: 'ficha-nome' }, acao.titulo), criar('p', { class: 'dica' }, [AREAS[area], acao.grupo].filter(Boolean).join(' · ')),
+            ...(acao.descricao ? [criar('p', { class: 'comando-descricao' }, acao.descricao)] : []), aviso, ...montados.get(chave));
         if (window.innerWidth <= 900) destino.scrollIntoView({ block: 'start' });
     };
+    const criarItem = (area, acao) => criar('li', {}, criar('button', {
+        type: 'button', class: 'pessoa sem-avatar', 'aria-pressed': String(area === aberta?.area && acao.nome === aberta.acao.nome), aoClicar: () => abrir(area, acao)
+    }, criar('span', { class: 'member-name' }, acao.titulo)));
+
+    const partes = areas.map((area) => botao(AREAS[area], () => { areaEscolhida = area; busca.value = ''; desenhar(); }, { 'data-parte': area }));
+
+    /** A busca procura nos comandos de todos os bots; sem ela, aparecem os do bot escolhido */
+    function desenhar() {
+        const termo = simplificar(busca.value.trim());
+        for (const parte of partes) parte.setAttribute('aria-pressed', String(!termo && parte.dataset.parte === areaEscolhida));
+        lista.replaceChildren(...(termo ? areas : [areaEscolhida]).flatMap((area) => {
+            const achadas = catalogo[area].filter((acao) => simplificar([acao.titulo, acao.descricao, acao.grupo, AREAS[area]].join(' ')).includes(termo));
+            if (achadas.length === 0) return [];
+            const parado = BOT_DA_AREA[area] && botParado(area);
+            const grupos = [...new Set(achadas.map(({ grupo }) => grupo))];
+            return [criar('h2', {}, AREAS[area], ...(parado ? [marca(parado.sinal.situacao, NOMES_SINAL[parado.sinal.situacao])] : [])), ...grupos.flatMap((grupo) => [
+                ...(grupo ? [criar('h3', {}, grupo)] : []),
+                criar('ul', { class: 'pessoas' }, ...achadas.filter((acao) => acao.grupo === grupo).map((acao) => criarItem(area, acao)))])];
+        }));
+        if (!lista.hasChildNodes()) lista.append(vazio('Nenhum comando com esse nome.'));
+    }
+    busca.addEventListener('input', desenhar);
+    desenhar();
+
+    const situacoes = () => lerBots(inicio).map(({ sinal }) => sinal.situacao).join();
+    let mostradas = situacoes();
+    aoAtualizar = () => {
+        avisarParado();
+        if (situacoes() === mostradas) return; // redesenhar à toa tiraria o foco da lista
+        mostradas = situacoes();
+        desenhar();
+    };
     return corpo.replaceChildren(criar('div', { class: 'lista-e-ficha' },
-        criar('div', {}, ...areas.flatMap((area) => [criar('h2', {}, AREAS[area]),
-            criar('ul', { class: 'pessoas' }, ...catalogo[area].map((acao) => criar('li', {}, criar('button', {
-                type: 'button', class: 'pessoa sem-avatar', 'aria-pressed': 'false', aoClicar: ({ currentTarget }) => abrir(area, acao, currentTarget)
-            }, criar('span', { class: 'member-name' }, acao.titulo)))))])),
+        criar('div', {}, ...(partes.length > 1 ? [criar('div', { class: 'partes', role: 'group', 'aria-label': 'Comandos de' }, ...partes)] : []), busca, lista, ...(podeUsar('tickets') ? [criar('p', { class: 'dica comandos-dica' }, 'Os tickets são atendidos em ', criar('a', { href: '?ver=abertos' }, 'Abertos'), '.')] : [])),
         destino));
 }
 
@@ -224,6 +239,7 @@ const nomeDaAcao = ({ area, acao }) => (area === 'acessos' ? NOMES_DE_ACESSO[aca
 /** Mostra o que a pessoa escolheu na tela, e não o ID ou o código que o bot recebeu */
 function escreverValor(valor, nome, pedido) {
     if (nome === 'usuario' && pedido.pessoa) return `${pedido.pessoa} (${valor})`;
+    if (nome === 'canal') return nomeDoCanal(valor);
     const campo = inicio.estado?.catalogo?.[pedido.area]?.find((acao) => acao.nome === pedido.acao)?.campos.find((item) => item.nome === nome);
     const escolha = campo?.escolhas?.find((item) => String(item.value) === String(valor));
     if (escolha) return escolha.name;
@@ -235,7 +251,16 @@ function escreverValor(valor, nome, pedido) {
 async function abrirHistorico(corpo) {
     const lista = criar('ul', { class: 'erros' });
     const mais = botao('Carregar mais', ({ currentTarget }) => comBotao(currentTarget, carregar));
+    const busca = criar('input', { type: 'search', class: 'campo', placeholder: 'Comando, pessoa ou parte do painel', 'aria-label': 'Buscar no histórico' });
+    const nenhum = vazio('Nenhum comando com esse texto entre os que já foram carregados.');
     let lidos = 0;
+    const filtrar = () => {
+        const termo = simplificar(busca.value.trim());
+        const itens = [...lista.children];
+        for (const item of itens) item.hidden = !simplificar(item.textContent).includes(termo);
+        nenhum.hidden = lidos === 0 || itens.some((item) => !item.hidden);
+    };
+    busca.addEventListener('input', filtrar);
     async function carregar() {
         const novos = await chamar('painel_comandos', { comando: null, pular: lidos });
         lidos += novos.length;
@@ -249,22 +274,24 @@ async function abrirHistorico(corpo) {
                 criar('dl', { class: 'dados' }, ...dados.map(([nome, valor]) => criar('div', {}, criar('dt', {}, rotuloDoCampo(nome)), criar('dd', {}, escreverValor(valor, nome, pedido))))),
                 ...(pedido.resposta ? [mostrarResultado({ situacao: pedido.situacao, ...pedido.resposta })] : [])));
         }));
+        filtrar();
     }
     await carregar();
     if (lidos === 0) lista.append(vazio('Nenhum comando enviado pelo painel ainda.'));
-    corpo.replaceChildren(criar('p', { class: 'dica' }, estado.conta.dono ? 'Comandos de todos os admins.' : 'Os comandos que você enviou.'), lista, mais);
+    corpo.replaceChildren(criar('p', { class: 'dica' }, estado.conta.dono ? 'Comandos de todos os admins.' : 'Os comandos que você enviou.'),
+        ...(lidos ? [criar('div', { class: 'filtros' }, busca)] : []), lista, nenhum, mais);
 }
 
 /* ---------- Acessos ---------- */
 
-const caixa = (nome, texto, ligada = false) => {
+const caixa = (nome, texto, { ligada = false, detalhe } = {}) => {
     const entrada = criar('input', { type: 'checkbox', name: nome });
     entrada.checked = ligada;
-    return criar('label', { class: 'caixa' }, entrada, texto);
+    return criar('label', { class: 'caixa' }, entrada, criar('span', {}, texto, ...(detalhe ? [criar('small', {}, detalhe)] : [])));
 };
 const marcadas = (formulario) => [...formulario.querySelectorAll('input[type="checkbox"]:checked')].map(({ name }) => name);
 const PRAZOS = [['', 'Até eu desbloquear'], ['1', '1 dia'], ['7', '7 dias'], ['30', '30 dias']];
-const BLOQUEAVEIS = { site: 'Entrar no site', tickets: 'Abrir tickets', comandos: 'Usar comandos do bot' };
+const BLOQUEAVEIS = { site: 'Entrar no site', tickets: 'Abrir tickets', comandos: 'Usar comandos dos bots' };
 
 async function abrirAcessos(corpo) {
     const { admins, bloqueios } = await chamar('painel_acessos');
@@ -320,7 +347,7 @@ function criarBloqueio(recarregar) {
 function criarAreas(ligadas, rotulo, aoSalvar) {
     const enviar = criar('button', { type: 'submit', class: 'btn btn-pequeno' }, rotulo);
     const formulario = criar('form', { class: 'formulario' },
-        criar('fieldset', {}, criar('legend', {}, 'Partes do painel'), ...Object.entries(AREAS).map(([nome, texto]) => caixa(nome, texto, ligadas.includes(nome)))),
+        criar('fieldset', {}, criar('legend', {}, 'Partes do painel'), ...Object.entries(AREAS).map(([nome, texto]) => caixa(nome, texto, { ligada: ligadas.includes(nome), detalhe: O_QUE_LIBERA[nome] }))),
         criar('div', { class: 'formulario-acoes' }, enviar));
     formulario.addEventListener('submit', (evento) => { evento.preventDefault(); aoSalvar(marcadas(formulario), enviar); });
     return formulario;
@@ -362,4 +389,4 @@ function criarLiberacao(recarregar) {
     return formulario;
 }
 
-aoLimpar(() => { inicio = aba = null; verResolvidos = false; versaoDaTela++; });
+aoLimpar(() => { inicio = aba = aoAtualizar = areaEscolhida = null; verResolvidos = false; versaoDaTela++; });

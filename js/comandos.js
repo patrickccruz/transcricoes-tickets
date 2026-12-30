@@ -1,15 +1,17 @@
 import { criar } from './base.js';
 import { chamar, comBotao } from './banco.js';
 import { confirmar } from './secoes.js';
+import { aoLimpar } from './telas.js';
 
 const CONSULTA_MS = 1500;
 const ESPERA_MAXIMA_MS = 2 * 60 * 1000;
 const TEXTO_LONGO = 200; // acima disso, o campo ganha várias linhas
+const TEXTO_COM_CONTAGEM = 1000; // acima disso, a pessoa vê quanto falta: o navegador corta o que passa sem avisar
 const ID_DISCORD = /^\d{15,21}$/;
 
 const ROTULOS = {
     usuario: 'Pessoa', mensagem: 'Mensagem', motivo: 'Motivo', cargo: 'Cargo', tipo: 'Tipo', duracao: 'Duração', dias: 'Dias',
-    variacao: 'Variação', canal: 'Canal', termina_em: 'Termina em', areas: 'Partes do painel', site: 'Entrar no site', tickets: 'Abrir tickets', comandos: 'Usar comandos', status: 'Status', descricao: 'Descrição', apagar_mensagens: 'Apagar mensagens'
+    variacao: 'Variação', canal: 'Canal', acao: 'O que fazer', numero: 'Número', quantidade: 'Quantidade', formato: 'Formato', texto: 'Texto', termina_em: 'Termina em', areas: 'Partes do painel', site: 'Entrar no site', tickets: 'Abrir tickets', comandos: 'Usar comandos', status: 'Status', descricao: 'Descrição', apagar_mensagens: 'Apagar mensagens'
 };
 export const rotuloDoCampo = (nome) => ROTULOS[nome] ?? (nome.charAt(0).toUpperCase() + nome.slice(1)).replaceAll('_', ' ');
 
@@ -122,8 +124,8 @@ export function criarEscolhaDePessoa({ id = `campo-${++proximoId}`, obrigatorio 
         elemento, entrada,
         ler() {
             const texto = entrada.value.trim();
+            if (!texto) return { valor: null, texto: '' }; // também depois de limpar o formulário
             if (escolhida) return { valor: escolhida.id, texto: escolhida.nome || escolhida.id };
-            if (!texto) return { valor: null, texto: '' };
             if (ID_DISCORD.test(texto)) return { valor: texto, texto };
             entrada.setCustomValidity('Escolha uma pessoa da lista ou cole o ID do Discord dela.');
             entrada.reportValidity();
@@ -132,9 +134,50 @@ export function criarEscolhaDePessoa({ id = `campo-${++proximoId}`, obrigatorio 
     };
 }
 
-function criarCampo(campo) {
+const leituras = new Map(); // área -> promessa com os canais, lidos uma vez por visita
+const nomesDosCanais = new Map();
+export const nomeDoCanal = (id) => (nomesDosCanais.has(id) ? `#${nomesDosCanais.get(id)}` : `canal ${id}`);
+
+/** Os canais que a pessoa vê no Discord. Quem responde é o bot da área. */
+function lerCanais(area) {
+    if (!leituras.has(area)) {
+        leituras.set(area, enviarComando(area, 'ler', {}).then(({ situacao, titulo, texto, canais }) => {
+            if (situacao !== 'concluido') throw new Error(texto || titulo);
+            for (const { id, nome } of canais) nomesDosCanais.set(id, nome);
+            return canais;
+        }));
+        leituras.get(area).catch(() => leituras.delete(area));
+    }
+    return leituras.get(area);
+}
+
+function criarEscolhaDeCanal(id, area) {
+    const entrada = criar('select', { id, class: 'campo', required: '' });
+    const recado = criar('p', { class: 'dica campo-recado', role: 'status' });
+    const mostrar = (texto, ...grupos) => entrada.replaceChildren(criar('option', { value: '' }, texto), ...grupos);
+    async function carregar() {
+        mostrar('Carregando os canais...');
+        recado.replaceChildren();
+        try {
+            const canais = await lerCanais(area);
+            const categorias = [...new Set(canais.map(({ categoria }) => categoria))];
+            mostrar('Escolha...', ...categorias.flatMap((categoria) => {
+                const opcoes = canais.filter((canal) => canal.categoria === categoria).map((canal) => criar('option', { value: canal.id }, `#${canal.nome}`));
+                return categoria ? [criar('optgroup', { label: categoria }, ...opcoes)] : opcoes;
+            }));
+        } catch (erro) {
+            mostrar('Lista não carregada');
+            recado.replaceChildren(`${erro.message} `, criar('button', { type: 'button', class: 'btn-texto', aoClicar: carregar }, 'Tentar de novo'));
+        }
+    }
+    carregar();
+    return { elemento: criar('div', {}, entrada, recado), entrada, ler: () => ({ valor: entrada.value || null, texto: entrada.value && nomeDoCanal(entrada.value) }) };
+}
+
+function criarCampo(campo, area) {
     const id = `campo-${++proximoId}`;
     if (campo.tipo === 'User') return { id, ...criarEscolhaDePessoa({ id, obrigatorio: campo.obrigatorio }) };
+    if (campo.tipo === 'Channel') return { id, ...criarEscolhaDeCanal(id, area) };
 
     let entrada;
     if (campo.escolhas) {
@@ -148,7 +191,7 @@ function criarCampo(campo) {
         if (campo.maximo !== null && campo.maximo !== undefined) entrada.max = campo.maximo;
     } else {
         const longo = campo.longo || (campo.maximo ?? 0) > TEXTO_LONGO;
-        entrada = longo ? criar('textarea', { id, class: 'campo', rows: '3' }) : criar('input', { id, class: 'campo', type: 'text', autocomplete: 'off' });
+        entrada = longo ? criar('textarea', { id, class: 'campo', rows: campo.maximo > TEXTO_COM_CONTAGEM ? '8' : '3' }) : criar('input', { id, class: 'campo', type: 'text', autocomplete: 'off' });
         if (campo.minimo) entrada.minLength = campo.minimo;
         if (campo.maximo) entrada.maxLength = campo.maximo;
     }
@@ -168,17 +211,26 @@ function criarCampo(campo) {
     };
 }
 
+function criarContagem(entrada, maximo) {
+    const contagem = criar('small', { class: 'contagem-texto' });
+    const contar = () => { contagem.textContent = `${entrada.value.length} de ${maximo} caracteres`; };
+    entrada.addEventListener('input', contar);
+    contar();
+    return contagem;
+}
+
 /**
  * Monta um formulário a partir dos campos que o bot descreve. `grave` pede confirmação antes de enviar.
+ * `area` diz de que bot vem a lista de canais.
  * aoEnviar(dados) recebe só os campos preenchidos; em caso de erro, o que foi digitado continua na tela.
  */
-export function criarFormulario({ campos, rotulo, grave = false, titulo = rotulo, aoEnviar }) {
-    const itens = campos.map((campo) => ({ campo, ...criarCampo(campo) }));
+export function criarFormulario({ area, campos, rotulo, grave = false, titulo = rotulo, aoEnviar }) {
+    const itens = campos.map((campo) => ({ campo, ...criarCampo(campo, area) }));
     const enviar = criar('button', { type: 'submit', class: `btn ${grave ? 'btn-perigo' : 'btn-principal'}` }, rotulo);
     const formulario = criar('form', { class: 'formulario' },
-        ...itens.map(({ campo, id, elemento }) => criar('div', { class: 'linha-campo' },
+        ...itens.map(({ campo, id, elemento, entrada }) => criar('div', { class: 'linha-campo' },
             criar('label', { for: id }, rotuloDoCampo(campo.nome), ...(campo.obrigatorio ? [] : [criar('span', { class: 'opcional' }, ' (opcional)')])),
-            elemento, ...(campo.descricao ? [criar('small', {}, campo.descricao)] : []))),
+            elemento, ...(campo.descricao ? [criar('small', {}, campo.descricao)] : []), ...(campo.maximo > TEXTO_COM_CONTAGEM && campo.tipo === 'String' ? [criarContagem(entrada, campo.maximo)] : []))),
         criar('div', { class: 'formulario-acoes' }, enviar));
 
     formulario.addEventListener('submit', async (evento) => {
@@ -195,6 +247,9 @@ export function criarFormulario({ campos, rotulo, grave = false, titulo = rotulo
         if (grave && !await confirmar({ titulo: `${titulo}?`, texto: 'Confira antes de continuar. O bot executa na hora.', linhas, rotulo: titulo })) return;
         await comBotao(enviar, () => aoEnviar(dados, linhas));
     });
+    formulario.addEventListener('reset', () => setTimeout(() => { for (const { entrada } of itens) entrada.dispatchEvent(new Event('input')); }));
     return formulario;
 }
+
+aoLimpar(() => { leituras.clear(); nomesDosCanais.clear(); });
 

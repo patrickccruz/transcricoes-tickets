@@ -24,14 +24,20 @@ const aberto = (numero, dados = {}) => ({
     atendente_id: null, atendente: null, esperando: true, primeira_resposta_em: null, em_transferencia: false, inatividade: 0, ...dados
 });
 const U = { nome: 'usuario', tipo: 'User', obrigatorio: true, descricao: 'Quem vai receber', escolhas: null };
+const CANAL = { nome: 'canal', tipo: 'Channel', obrigatorio: true, descricao: 'Onde', escolhas: null };
+const DE_TODOS = { grupo: 'Todos os bots', campos: [], grave: false };
 const CATALOGO = {
     moderacao: [
-        { nome: 'avisar', titulo: 'Avisar no privado', grave: false, campos: [U, { nome: 'mensagem', tipo: 'String', obrigatorio: true, escolhas: null, maximo: 1500 }] },
-        { nome: 'castigar', titulo: 'Aplicar castigo', grave: true, campos: [U, { nome: 'duracao', tipo: 'Integer', obrigatorio: true, escolhas: [{ name: '1 hora', value: 60 }] }, { nome: 'motivo', tipo: 'String', obrigatorio: false, escolhas: null, maximo: 500 }] }
+        { nome: 'avisar', titulo: 'Avisar no privado', grupo: 'Moderação', bot: 'cidade', descricao: 'Mensagem da staff.', grave: false, campos: [U, { nome: 'mensagem', tipo: 'String', obrigatorio: true, escolhas: null, maximo: 1500 }] },
+        { nome: 'castigar', titulo: 'Aplicar castigo', grupo: 'Moderação', bot: 'cidade', grave: true, campos: [U, { nome: 'duracao', tipo: 'Integer', obrigatorio: true, escolhas: [{ name: '1 hora', value: 60 }] }, { nome: 'motivo', tipo: 'String', obrigatorio: false, escolhas: null, maximo: 500 }] },
+        { nome: 'anunciar', titulo: 'Publicar um anúncio', grupo: 'Canais e mensagens', bot: 'cidade', grave: true, campos: [CANAL, { nome: 'texto', tipo: 'String', obrigatorio: true, escolhas: null, maximo: 3000 }] }
     ],
-    oficiais: [], manutencao: [{ nome: 'backup', titulo: 'Fazer backup agora', grave: false, campos: [] }]
+    oficiais: [{ nome: 'promover', titulo: 'Promover', grupo: 'Oficiais', bot: 'policia', grave: true, campos: [U] }, { nome: 'limpar', titulo: 'Apagar mensagens', grupo: 'Canais e mensagens', bot: 'policia', grave: false, campos: [CANAL, { ...U, obrigatorio: false }] }],
+    manutencao: [{ ...DE_TODOS, nome: 'verificar', titulo: 'Verificar agora' }, { ...DE_TODOS, nome: 'backup', titulo: 'Fazer backup agora' }, { nome: 'reiniciar_policia', titulo: 'Reiniciar o bot da Polícia', grupo: 'Polícia', bot: 'policia', grave: true, campos: [] }]
 };
-const noAr = (dados = {}) => ({ estado: { iniciado_em: ha(120 * MINUTO), visto_em: ha(5000), encerramento: null, dados: { versao: '2.0.0', ping: 90, memoria: 120 }, verificacoes: { feita_em: ha(MINUTO), itens: [{ nome: 'Banco de dados', situacao: 'ok', detalhe: 'Responde.' }, { nome: 'Canais', situacao: 'erro', detalhe: 'Falta um canal.' }] }, catalogo: CATALOGO, ...dados } });
+const outroBot = (bot, titulo, dados = {}) => ({ bot, titulo, no_ar: true, iniciado_em: ha(60 * MINUTO), visto_em: ha(9000), encerramento: null, versao: '1.1.0', ping: 40, memoria: 80, verificacoes: { feita_em: ha(MINUTO), itens: [{ nome: 'Banco de dados', situacao: 'ok', detalhe: 'Responde.' }] }, ...dados });
+const OUTROS = [outroBot('cidade', 'Cidade'), outroBot('policia', 'Polícia')];
+const noAr = (dados = {}) => ({ estado: { iniciado_em: ha(120 * MINUTO), visto_em: ha(5000), encerramento: null, dados: { versao: '2.1.0', ping: 90, memoria: 120, bots: OUTROS }, verificacoes: { feita_em: ha(MINUTO), itens: [{ nome: 'Banco de dados', situacao: 'ok', detalhe: 'Responde.' }, { nome: 'Canais', situacao: 'erro', detalhe: 'Falta um canal.' }] }, catalogo: CATALOGO, ...dados } });
 
 describe('telas da equipe e painel', { skip: !EXECUTAVEL && 'Edge ou Chrome não encontrado', concurrency: 4 }, () => {
     let navegador;
@@ -203,21 +209,50 @@ describe('telas da equipe e painel', { skip: !EXECUTAVEL && 'Edge ou Chrome não
         assert.deepEqual([await propria.textos('#secao h1'), await propria.textos('.pessoa')], [['Minha ficha'], []]);
     });
 
-    test('painel: saúde do bot e quando ele está fora do ar', async () => {
+    test('painel: saúde dos três bots e quando um deles está fora do ar', async () => {
         const medicoes = Array.from({ length: 12 }, (_, i) => [ha((12 - i) * 5 * MINUTO), 80 + i, 100]);
         const pagina = await abrir('?ver=painel', DONO, { dados: { ...SOU_DONO, painel: { ...noAr(), medicoes } } });
         await pagina.esperar(tela('secao'));
-        assert.equal(await pagina.avaliar(`document.getElementById('secao-resumo').textContent`), '✓No ar há 2 h');
-        assert.deepEqual(await pagina.textos('.verificacoes b'), ['Canais', 'Banco de dados']); // problemas primeiro
+        const resumo = (p) => p.avaliar(`document.getElementById('secao-resumo').textContent`);
+        assert.equal(await resumo(pagina), '✓Os 3 bots estão no ar');
+        assert.deepEqual(await pagina.textos('.tabela tbody tr:first-child td'), ['✓No ar há 2 h', '90 ms', '120 MB', '2.1.0', 'Reiniciar']);
+        assert.deepEqual(await pagina.textos('.erro-texto'), ['UNI-Bot1 de 2 itens pede atenção', 'Cidade1 item certo', 'Polícia1 item certo']);
+        assert.deepEqual(await pagina.textos('.erro[open] .verificacoes b'), ['Canais', 'Banco de dados']); // só abre quem tem problema, e o problema vem primeiro
         assert.equal(await pagina.avaliar(`document.querySelectorAll('.grafico svg .linha').length`), 2);
         await pagina.avaliar(`document.querySelector('.grafico svg').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))`);
         assert.match(await pagina.avaliar(`document.querySelector('.grafico .dica').textContent`), /: 91 ms$/);
 
-        for (const [estado, esperado] of [[{ visto_em: ha(10 * MINUTO) }, /Fora do ar há 10 min/], [{ visto_em: ha(10 * MINUTO), encerramento: 'reinício pedido' }, /Desligado há 10 min: reinício pedido/]]) {
-            const parado = await abrir('?ver=painel', DONO, { dados: { ...SOU_DONO, painel: noAr(estado) } });
+        // A atualização automática não fecha o que a pessoa abriu nem tira o foco dela
+        await pagina.avaliar(`document.querySelectorAll('.erro summary')[1].focus(); document.querySelectorAll('.erro summary')[1].click()`);
+        await pagina.clicar('Verificar agora');
+        await pagina.esperar(`${aviso}.includes('O comando terminou.')`);
+        assert.deepEqual([pagina.dados.comandos[0].area, pagina.dados.comandos[0].acao], ['manutencao', 'verificar']);
+        await pagina.esperar(`!document.querySelector('#painel-corpo button:disabled')`);
+        assert.equal(await pagina.avaliar(`document.querySelectorAll('.erro[open]').length`), 2);
+
+        await pagina.avaliar(`document.querySelector('[data-foco=reiniciar-policia]').click()`);
+        assert.equal(await pagina.avaliar(`document.querySelector('.janela h2').textContent`), 'Reiniciar o bot da Polícia?');
+        await pagina.clicar('Reiniciar', '.janela button');
+        for (let i = 0; i < 100 && pagina.dados.comandos[0].acao === 'verificar'; i++) await new Promise((resolver) => { setTimeout(resolver, 50); });
+        assert.equal(pagina.dados.comandos[0].acao, 'reiniciar_policia');
+
+        const parou = ha(10 * MINUTO);
+        const principal = (dados) => noAr({ visto_em: parou, ...dados });
+        const comBots = (...bots) => noAr({ dados: { ...noAr().estado.dados, bots } });
+        const casos = [
+            [principal(), /^✕UNI-Bot: fora do ar há 10 min\. Os comandos do painel dependem dele$/, ['✕Fora do ar há 10 min', '–Sem informação enquanto o UNI-Bot estiver parado', '–Sem informação enquanto o UNI-Bot estiver parado']],
+            [principal({ encerramento: 'reinício pedido' }), /^!UNI-Bot: desligado há 10 min: reinício pedido/, null],
+            [comBots(outroBot('cidade', 'Cidade', { no_ar: false, visto_em: parou }), OUTROS[1]), /^✕2 de 3 bots no ar\. Parado: Cidade$/, ['✓No ar há 2 h', '✕Fora do ar há 10 min', '✓No ar há 1 h']],
+            [comBots({ bot: 'cidade', titulo: 'Cidade', no_ar: false, iniciado_em: null, visto_em: null, encerramento: null, verificacoes: null }, OUTROS[1]), /^–2 de 3 bots no ar/, ['✓No ar há 2 h', '–Ainda não enviou nenhum sinal', '✓No ar há 1 h']],
+            [noAr({ dados: { versao: '2.0.0' } }), /^✓UNI-Bot: no ar há 2 h$/, ['✓No ar há 2 h']], // UNI-Bot de antes desta versão
+            [{ estado: null }, /^–UNI-Bot: ainda não enviou nenhum sinal/, ['–Ainda não enviou nenhum sinal']]
+        ];
+        await Promise.all(casos.map(async ([painel, esperado, situacoes]) => {
+            const parado = await abrir('?ver=painel', DONO, { dados: { ...SOU_DONO, painel } });
             await parado.esperar(tela('secao'));
-            assert.match(await parado.avaliar(`document.getElementById('secao-resumo').textContent`), esperado);
-        }
+            assert.match(await resumo(parado), esperado);
+            if (situacoes) assert.deepEqual(await parado.textos('.tabela tbody td[data-nome="Situação"]'), situacoes);
+        }));
     });
 
     test('painel: comando grave pede confirmação, mostra o resultado e fica no histórico', async () => {
@@ -243,6 +278,60 @@ describe('telas da equipe e painel', { skip: !EXECUTAVEL && 'Edge ou Chrome não
         assert.deepEqual(pagina.violacoes, []);
     });
 
+    test('painel: comandos separados por bot, com busca em todos e sem perder o que foi digitado', async () => {
+        const canais = [{ id: '1', nome: 'regras', categoria: null }, { id: '2', nome: 'avisos', categoria: 'Geral' }];
+        const pagina = await abrir('?ver=painel&aba=comandos', DONO, { dados: { ...SOU_DONO, painel: noAr({ dados: { ...noAr().estado.dados, bots: [OUTROS[0], outroBot('policia', 'Polícia', { no_ar: false, visto_em: ha(10 * MINUTO) })] } }), respostas: { 'moderacao/ler': { canais }, 'oficiais/ler': { situacao: 'recusado', texto: 'Você não está no servidor.' } } } });
+        await pagina.esperar(`document.querySelector('.partes')`);
+        assert.deepEqual([await pagina.textos('.partes button'), await pagina.textos('.lista-e-ficha h3')], [['Cidade', 'Polícia', 'Manutenção'], ['Moderação', 'Canais e mensagens']]);
+
+        // O canal vem de uma lista lida do bot, só com os que a pessoa vê
+        await pagina.clicar('Publicar um anúncio', '.pessoa');
+        await pagina.esperar(`document.querySelector('.comando optgroup')`);
+        assert.deepEqual(await pagina.textos('.comando option'), ['Escolha...', '#regras', '#avisos']);
+        await pagina.digitar('.comando select', '2');
+        await pagina.digitar('.comando textarea', 'Texto longo');
+        assert.equal(await pagina.avaliar(`document.querySelector('.contagem-texto').textContent`), '11 de 3000 caracteres');
+        await pagina.clicar('Avisar no privado', '.pessoa');
+        assert.equal(await pagina.avaliar(`document.querySelector('.comando-descricao').textContent`), 'Mensagem da staff.');
+        await pagina.clicar('Publicar um anúncio', '.pessoa');
+        assert.equal(await pagina.avaliar(`document.querySelector('.comando textarea').value`), 'Texto longo');
+        await pagina.clicar('Publicar um anúncio', '.comando button');
+        await pagina.esperar(`document.querySelector('.janela')`);
+        assert.deepEqual(await pagina.textos('.janela dd'), ['#avisos', 'Texto longo']);
+        await pagina.clicar('Publicar um anúncio', '.janela button');
+        await pagina.esperar(`document.querySelector('.resultado')`);
+        assert.deepEqual(pagina.dados.comandos[0].dados, { canal: '2', texto: 'Texto longo' });
+        assert.equal(pagina.dados.comandos.filter(({ acao }) => acao === 'ler').length, 1);
+
+        // A busca acha o comando de outro bot, e o bot parado aparece antes do envio
+        await pagina.digitar('.lista-e-ficha input[type=search]', 'policia');
+        assert.deepEqual(await pagina.textos('.lista-e-ficha h2'), ['Polícia✕fora do ar', 'Manutenção', 'Publicar um anúncio']);
+        await pagina.clicar('Apagar mensagens', '.pessoa');
+        assert.match(await pagina.avaliar(`document.querySelector('.comando .situacao').textContent`), /^✕Polícia: fora do ar há 10 min\. O comando só funciona/);
+        await pagina.esperar(`document.querySelector('.campo-recado').textContent.startsWith('Você não está no servidor.')`);
+        pagina.dados.respostas['oficiais/ler'] = { canais };
+        await pagina.clicar('Tentar de novo');
+        await pagina.esperar(`document.querySelector('.comando optgroup')`);
+
+        // Depois de um envio, a pessoa opcional do anterior não vai junto no próximo
+        await pagina.digitar('.comando select', '1');
+        await pagina.digitar('.comando .escolha input', 'alvo');
+        await pagina.esperar(`document.querySelector('.sugestoes b')`);
+        await pagina.avaliar(`document.querySelector('.sugestoes [role=option]').dispatchEvent(new PointerEvent('pointerdown', { cancelable: true }))`);
+        await pagina.clicar('Apagar mensagens', '.comando button');
+        await pagina.esperar(`document.querySelector('.comando .resultado')`);
+        await pagina.digitar('.comando select', '2');
+        await pagina.clicar('Apagar mensagens', '.comando button');
+        for (let i = 0; i < 100 && pagina.dados.comandos[0].dados.canal !== '2'; i++) await new Promise((resolver) => { setTimeout(resolver, 50); });
+        assert.deepEqual([pagina.dados.comandos[1].dados, pagina.dados.comandos[0].dados], [{ canal: '1', usuario: ALVO }, { canal: '2' }]);
+
+        await pagina.clicar('Histórico');
+        await pagina.esperar(`document.querySelectorAll('.erro').length === 3`);
+        await pagina.digitar('#secao .filtros input', 'anuncio');
+        assert.deepEqual(await pagina.avaliar(`[...document.querySelectorAll('.erros > li:not([hidden])')].map((item) => item.querySelector('.erro-texto').textContent + '|' + item.querySelector('dd').textContent)`), ['Publicar um anúncioCidade · por dono.teste|#avisos']);
+        assert.deepEqual(pagina.violacoes, []);
+    });
+
     test('painel: bot parado e login antigo não perdem o que foi digitado nem viram erro genérico', async () => {
         const parado = await abrir('?ver=painel&aba=comandos', DONO, { dados: { ...SOU_DONO, painel: noAr(), botNoAr: false } });
         await parado.clicar('Avisar no privado', '.pessoa');
@@ -256,6 +345,7 @@ describe('telas da equipe e painel', { skip: !EXECUTAVEL && 'Edge ou Chrome não
         assert.equal(await parado.avaliar(`document.querySelector('.comando textarea').value`), 'Texto importante');
 
         const antigo = await abrir('?ver=painel&aba=comandos', DONO, { dados: { ...SOU_DONO, painel: noAr(), loginRecente: false } });
+        await antigo.clicar('Manutenção', '.partes button');
         await antigo.clicar('Fazer backup agora', '.pessoa');
         await antigo.clicar('Fazer backup agora', '.comando button');
         await antigo.esperar(`document.getElementById('aviso-texto').textContent.includes('pedem um login recente')`);
@@ -299,7 +389,8 @@ describe('telas da equipe e painel', { skip: !EXECUTAVEL && 'Edge ou Chrome não
         assert.deepEqual(await limitado.textos('[data-aba]'), ['Saúde', 'Erros', 'Comandos', 'Histórico']);
         await limitado.clicar('Comandos');
         await limitado.esperar(`document.querySelector('.lista-e-ficha')`);
-        assert.deepEqual(await limitado.textos('.lista-e-ficha .pessoa'), ['Avisar no privado', 'Aplicar castigo']);
+        assert.deepEqual(await limitado.textos('.lista-e-ficha .pessoa'), ['Avisar no privado', 'Aplicar castigo', 'Publicar um anúncio']);
+        assert.deepEqual(await limitado.textos('.partes button'), [], 'com uma parte só, não há o que escolher');
     });
 
     test('nenhuma tela passa da largura do celular', async () => {

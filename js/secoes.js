@@ -60,6 +60,11 @@ export function mostrarBloqueio({ motivo, termina_em: fim }) {
 
 /* ---------- Peças comuns das telas ---------- */
 
+const ICONES = { ok: '✓', aviso: '!', erro: '✕', neutro: '–' };
+
+/** Situação com ícone e palavras: a cor nunca aparece sozinha. */
+export const marca = (situacao, texto) => criar('span', { class: 'situacao', 'data-situacao': situacao }, criar('i', { 'aria-hidden': 'true' }, ICONES[situacao]), texto);
+
 export const vazio = (texto) => criar('p', { class: 'vazio' }, texto);
 
 export function botao(texto, aoClicar, { classe = 'btn btn-pequeno', icone, ...atributos } = {}) {
